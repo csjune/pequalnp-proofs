@@ -163,15 +163,267 @@ def positiveOnly (a : Nat) (u : Fin 2) := decide ((∀ j : Fin 7, bitAt a j = fa
 
 def coversOutput (x y z : Nat) := decide (∀ u : Fin 2, positiveOnly x u = true ∨ positiveOnly y u = true ∨ positiveOnly z u = true)
 
-def permitted (a b c d e : Nat) := threeOK a c e && threeOK a d e && threeOK b c e && threeOK b d e
+def pop7 (x : Nat) : Nat :=
+  Nat.add
+    (Nat.add (Nat.add (Nat.land x 1) (Nat.land (Nat.shiftRight x 1) 1))
+             (Nat.add (Nat.land (Nat.shiftRight x 2) 1) (Nat.land (Nat.shiftRight x 3) 1)))
+    (Nat.add (Nat.add (Nat.land (Nat.shiftRight x 4) 1) (Nat.land (Nat.shiftRight x 5) 1))
+             (Nat.land (Nat.shiftRight x 6) 1))
+
+def leOne7 (x : Nat) : Bool :=
+  let m := Nat.mod x 128
+  Nat.beq (Nat.land m (Nat.sub m 1)) 0
+
+def fastPos0 (a : Nat) : Bool := Nat.beq (Nat.mod a 128) 0 && Nat.testBit a 7
+def fastPos1 (a : Nat) : Bool := Nat.beq (Nat.mod a 128) 0 && Nat.testBit a 8
+
+def fastCovers (x y z : Nat) : Bool :=
+  (fastPos0 x || fastPos0 y || fastPos0 z) && (fastPos1 x || fastPos1 y || fastPos1 z)
+
+def fastFirst7 (a : Nat) : Bool :=
+  let am := Nat.mod a 128
+  let an := Nat.sub 127 am
+  Nat.ble (pop7 am) 4 && Nat.ble (pop7 an) 4
+
+def fastTwo7 (a b : Nat) : Bool :=
+  let am := Nat.mod a 128
+  let an := Nat.sub 127 am
+  let bm := Nat.mod b 128
+  let bn := Nat.sub 127 bm
+  Nat.ble (pop7 (Nat.mod (Nat.land am bm) 128)) 2 && Nat.ble (pop7 (Nat.mod (Nat.land am bn) 128)) 2 &&
+  Nat.ble (pop7 (Nat.mod (Nat.land an bm) 128)) 2 && Nat.ble (pop7 (Nat.mod (Nat.land an bn) 128)) 2
+
+def fastThree7 (a b c : Nat) : Bool :=
+  let am := Nat.mod a 128
+  let an := Nat.sub 127 am
+  let bm := Nat.mod b 128
+  let bn := Nat.sub 127 bm
+  let cm := Nat.mod c 128
+  let cn := Nat.sub 127 cm
+  leOne7 (Nat.land (Nat.land am bm) cm) && leOne7 (Nat.land (Nat.land am bm) cn) &&
+  leOne7 (Nat.land (Nat.land am bn) cm) && leOne7 (Nat.land (Nat.land am bn) cn) &&
+  leOne7 (Nat.land (Nat.land an bm) cm) && leOne7 (Nat.land (Nat.land an bm) cn) &&
+  leOne7 (Nat.land (Nat.land an bn) cm) && leOne7 (Nat.land (Nat.land an bn) cn)
+
+lemma bitAt_mod7 (a : Nat) (j : Fin 7) : bitAt (a % 128) j = bitAt a j := by
+  change (a % (2 ^ 7)).testBit j.val = a.testBit j.val
+  rw [Nat.testBit_mod_two_pow]
+  simp [j.isLt]
+
+lemma bitAt_inv7 : ∀ (w : Fin 128) (j : Fin 7), bitAt (127 - w.val) j = !(bitAt w.val j) := by
+  decide +kernel
+
+lemma bitAt_comp7 (a : Nat) (j : Fin 7) : bitAt (127 - a % 128) j = !(bitAt a j) := by
+  have h := bitAt_inv7 ⟨a % 128, Nat.mod_lt _ (by decide)⟩ j
+  simpa [bitAt_mod7] using h
+
+lemma pop7_le4 : ∀ w : Fin 128,
+    (Finset.univ.filter fun j : Fin 7 => bitAt w.val j = true).card ≤ 4 →
+    Nat.ble (pop7 w.val) 4 = true := by
+  decide +kernel
+
+lemma pop7_le2 : ∀ w : Fin 128,
+    (Finset.univ.filter fun j : Fin 7 => bitAt w.val j = true).card ≤ 2 →
+    Nat.ble (pop7 w.val) 2 = true := by
+  decide +kernel
+
+lemma inj_imp_leOne7 : ∀ w : Fin 128,
+    (∀ i j : Fin 7, bitAt w.val i = true → bitAt w.val j = true → i = j) →
+    leOne7 w.val = true := by
+  decide +kernel
+
+lemma empty_imp_zero7 : ∀ w : Fin 128,
+    (∀ j : Fin 7, bitAt w.val j = false) → Nat.beq w.val 0 = true := by
+  decide +kernel
+
+lemma fastPos0Of {a : Nat} (h : positiveOnly a 0 = true) : fastPos0 a = true := by
+  obtain ⟨hj, ht⟩ := of_decide_eq_true h
+  apply Bool.and_eq_true_iff.mpr
+  refine ⟨empty_imp_zero7 ⟨a % 128, Nat.mod_lt _ (by decide)⟩ ?_, ht⟩
+  intro j
+  exact (bitAt_mod7 a j).trans (hj j)
+
+lemma fastPos1Of {a : Nat} (h : positiveOnly a 1 = true) : fastPos1 a = true := by
+  obtain ⟨hj, ht⟩ := of_decide_eq_true h
+  apply Bool.and_eq_true_iff.mpr
+  refine ⟨empty_imp_zero7 ⟨a % 128, Nat.mod_lt _ (by decide)⟩ ?_, ht⟩
+  intro j
+  exact (bitAt_mod7 a j).trans (hj j)
+
+lemma fastCoversOf {x y z : Nat} (h : coversOutput x y z = true) : fastCovers x y z = true := by
+  have hall := of_decide_eq_true h
+  apply Bool.and_eq_true_iff.mpr
+  constructor
+  · rcases hall 0 with hp | hp | hp
+    · exact Bool.or_eq_true_iff.mpr (Or.inl (Bool.or_eq_true_iff.mpr (Or.inl (fastPos0Of hp))))
+    · exact Bool.or_eq_true_iff.mpr (Or.inl (Bool.or_eq_true_iff.mpr (Or.inr (fastPos0Of hp))))
+    · exact Bool.or_eq_true_iff.mpr (Or.inr (fastPos0Of hp))
+  · rcases hall 1 with hp | hp | hp
+    · exact Bool.or_eq_true_iff.mpr (Or.inl (Bool.or_eq_true_iff.mpr (Or.inl (fastPos1Of hp))))
+    · exact Bool.or_eq_true_iff.mpr (Or.inl (Bool.or_eq_true_iff.mpr (Or.inr (fastPos1Of hp))))
+    · exact Bool.or_eq_true_iff.mpr (Or.inr (fastPos1Of hp))
+
+lemma fastFirst7Of {a : Nat} (h : firstOK a = true) : fastFirst7 a = true := by
+  have hall := of_decide_eq_true h
+  have hT : Nat.ble (pop7 (a % 128)) 4 = true := by
+    apply pop7_le4 ⟨a % 128, Nat.mod_lt _ (by decide)⟩
+    have eq : (Finset.univ.filter fun j : Fin 7 => bitAt (a % 128) j = true) = sliceFirst a true := by
+      ext j
+      simp [sliceFirst, bitAt_mod7]
+    rw [eq]
+    exact hall true
+  have hF : Nat.ble (pop7 (127 - a % 128)) 4 = true := by
+    have hlt : 127 - a % 128 < 128 := by omega
+    apply pop7_le4 ⟨127 - a % 128, hlt⟩
+    have eq : (Finset.univ.filter fun j : Fin 7 => bitAt (127 - a % 128) j = true) = sliceFirst a false := by
+      ext j
+      simp only [Finset.mem_filter, Finset.mem_univ, true_and, sliceFirst, bitAt_comp7]
+      cases bitAt a j <;> simp
+    rw [eq]
+    exact hall false
+  exact Bool.and_eq_true_iff.mpr ⟨hT, hF⟩
+
+lemma fastTwo7_branch {a b x y : Nat} {u v : Bool}
+    (hx : ∀ j : Fin 7, bitAt x j = if u then bitAt a j else !(bitAt a j))
+    (hy : ∀ j : Fin 7, bitAt y j = if v then bitAt b j else !(bitAt b j))
+    (hcard : (sliceTwo a b u v).card ≤ 2) :
+    Nat.ble (pop7 ((x &&& y) % 128)) 2 = true := by
+  apply pop7_le2 ⟨(x &&& y) % 128, Nat.mod_lt _ (by decide)⟩
+  have eq : (Finset.univ.filter fun j : Fin 7 => bitAt ((x &&& y) % 128) j = true) = sliceTwo a b u v := by
+    ext j
+    simp only [Finset.mem_filter, Finset.mem_univ, true_and, sliceTwo, bitAt_mod7]
+    have hand : bitAt (x &&& y) j = (bitAt x j && bitAt y j) := Nat.testBit_and x y j.val
+    rw [hand, hx j, hy j]
+    cases u <;> cases v <;> cases bitAt a j <;> cases bitAt b j <;> simp
+  rw [eq]
+  exact hcard
+
+lemma fastTwo7Of {a b : Nat} (h : twoOK a b = true) : fastTwo7 a b = true := by
+  have hall := of_decide_eq_true h
+  have haT : ∀ j : Fin 7, bitAt (a % 128) j = bitAt a j := bitAt_mod7 a
+  have haF : ∀ j : Fin 7, bitAt (127 - a % 128) j = !(bitAt a j) := bitAt_comp7 a
+  have hbT : ∀ j : Fin 7, bitAt (b % 128) j = bitAt b j := bitAt_mod7 b
+  have hbF : ∀ j : Fin 7, bitAt (127 - b % 128) j = !(bitAt b j) := bitAt_comp7 b
+  refine Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨Bool.and_eq_true_iff.mpr ⟨?_, ?_⟩, ?_⟩, ?_⟩
+  · exact fastTwo7_branch (u := true) (v := true) haT hbT (hall true true)
+  · exact fastTwo7_branch (u := true) (v := false) haT hbF (hall true false)
+  · exact fastTwo7_branch (u := false) (v := true) haF hbT (hall false true)
+  · exact fastTwo7_branch (u := false) (v := false) haF hbF (hall false false)
+
+lemma fastThree7_branch {a b c x y z : Nat} {u v w : Bool}
+    (hx : ∀ j : Fin 7, bitAt x j = if u then bitAt a j else !(bitAt a j))
+    (hy : ∀ j : Fin 7, bitAt y j = if v then bitAt b j else !(bitAt b j))
+    (hz : ∀ j : Fin 7, bitAt z j = if w then bitAt c j else !(bitAt c j))
+    (hinj : ∀ i j : Fin 7, bitAt a i = bitAt a j → bitAt b i = bitAt b j → bitAt c i = bitAt c j → i = j) :
+    leOne7 (x &&& y &&& z) = true := by
+  have hm := inj_imp_leOne7 ⟨(x &&& y &&& z) % 128, Nat.mod_lt _ (by decide)⟩ (by
+    intro i j hi hj
+    have fold {t s : Bool} (hs : (if t then s else !s) = true) : s = t := by
+      cases t <;> cases s <;> simp_all
+    have hbit (k : Fin 7) (hk : bitAt ((x &&& y &&& z) % 128) k = true) :
+        bitAt a k = u ∧ bitAt b k = v ∧ bitAt c k = w := by
+      rw [bitAt_mod7] at hk
+      have h1 : bitAt (x &&& y &&& z) k = (bitAt x k && bitAt y k && bitAt z k) := by
+        change ((x &&& y) &&& z).testBit k.val = _
+        rw [Nat.testBit_and, Nat.testBit_and]
+      rw [h1, hx k, hy k, hz k] at hk
+      simp only [Bool.and_eq_true] at hk
+      exact ⟨fold hk.1.1, fold hk.1.2, fold hk.2⟩
+    obtain ⟨hai, hbi, hci⟩ := hbit i hi
+    obtain ⟨haj, hbj, hcj⟩ := hbit j hj
+    exact hinj i j (hai.trans haj.symm) (hbi.trans hbj.symm) (hci.trans hcj.symm))
+  have heq : leOne7 ((x &&& y &&& z) % 128) = leOne7 (x &&& y &&& z) := by
+    simp only [leOne7]
+    have hmod : Nat.mod ((x &&& y &&& z) % 128) 128 = Nat.mod (x &&& y &&& z) 128 := Nat.mod_mod _ 128
+    rw [hmod]
+  exact heq ▸ hm
+
+lemma fastThree7Of {a b c : Nat} (h : threeOK a b c = true) : fastThree7 a b c = true := by
+  have hall := of_decide_eq_true h
+  have haT : ∀ j : Fin 7, bitAt (a % 128) j = bitAt a j := bitAt_mod7 a
+  have haF : ∀ j : Fin 7, bitAt (127 - a % 128) j = !(bitAt a j) := bitAt_comp7 a
+  have hbT : ∀ j : Fin 7, bitAt (b % 128) j = bitAt b j := bitAt_mod7 b
+  have hbF : ∀ j : Fin 7, bitAt (127 - b % 128) j = !(bitAt b j) := bitAt_comp7 b
+  have hcT : ∀ j : Fin 7, bitAt (c % 128) j = bitAt c j := bitAt_mod7 c
+  have hcF : ∀ j : Fin 7, bitAt (127 - c % 128) j = !(bitAt c j) := bitAt_comp7 c
+  simp only [fastThree7, Bool.and_eq_true]
+  refine ⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+  · exact fastThree7_branch (u := true) (v := true) (w := true) haT hbT hcT hall
+  · exact fastThree7_branch (u := true) (v := true) (w := false) haT hbT hcF hall
+  · exact fastThree7_branch (u := true) (v := false) (w := true) haT hbF hcT hall
+  · exact fastThree7_branch (u := true) (v := false) (w := false) haT hbF hcF hall
+  · exact fastThree7_branch (u := false) (v := true) (w := true) haF hbT hcT hall
+  · exact fastThree7_branch (u := false) (v := true) (w := false) haF hbT hcF hall
+  · exact fastThree7_branch (u := false) (v := false) (w := true) haF hbF hcT hall
+  · exact fastThree7_branch (u := false) (v := false) (w := false) haF hbF hcF hall
+
+def dedupB : List Nat → List Nat → List Nat
+  | [], acc => acc
+  | x :: xs, acc => if acc.any (Nat.beq x) then dedupB xs acc else dedupB xs (x :: acc)
+
+lemma mem_dedupB {xs acc : List Nat} {z : Nat} : z ∈ dedupB xs acc ↔ z ∈ acc ∨ z ∈ xs := by
+  induction xs generalizing acc with
+  | nil => simp [dedupB]
+  | cons x xs ih =>
+    simp only [dedupB]
+    split_ifs with h
+    · rw [ih]
+      obtain ⟨y, hy, heq⟩ := List.any_eq_true.mp h
+      have hxy : x = y := Nat.beq_eq.mp heq
+      subst hxy
+      constructor
+      · rintro (hz | hz)
+        · exact Or.inl hz
+        · exact Or.inr (List.mem_cons_of_mem _ hz)
+      · rintro (hz | hz)
+        · exact Or.inl hz
+        · rcases List.mem_cons.mp hz with rfl | hmem
+          · exact Or.inl hy
+          · exact Or.inr hmem
+    · rw [ih, List.mem_cons, List.mem_cons]
+      constructor
+      · rintro ((rfl | hz) | hz)
+        · exact Or.inr (Or.inl rfl)
+        · exact Or.inl hz
+        · exact Or.inr (Or.inr hz)
+      · rintro (hz | (rfl | hz))
+        · exact Or.inl (Or.inr hz)
+        · exact Or.inl (Or.inl rfl)
+        · exact Or.inr hz
+
+def grow1 (raw : List Nat) (g : Nat) : List Nat :=
+  dedupB (raw.map (fun w => Nat.lor w g)) raw
+
+lemma mem_grow1 {pool : List Nat} {g z : Nat} (h : z ∈ grow pool g) : z ∈ grow1 pool g := by
+  rw [grow1, mem_dedupB]
+  have h' : z ∈ (pool ++ pool.map (fun w => w ||| g)).eraseDups := h
+  rw [List.mem_eraseDups, List.mem_append, List.mem_map] at h'
+  rcases h' with hz | ⟨v, hv, rfl⟩
+  · exact Or.inl hz
+  · exact Or.inr (List.mem_map.mpr ⟨v, hv, rfl⟩)
+
+def grow2Filter (one : List Nat) (g : Nat) (p : Nat → Bool) : List Nat :=
+  (one.filter p) ++ ((one.map (fun w => Nat.lor w g)).filter p)
+
+lemma mem_grow2Filter {raw : List Nat} {g1 g2 z : Nat} {p : Nat → Bool}
+    (hz : z ∈ grow (grow raw g1) g2) (hp : p z = true) :
+    z ∈ grow2Filter (grow1 raw g1) g2 p := by
+  rw [grow2Filter, List.mem_append]
+  have hz' : z ∈ (grow raw g1 ++ (grow raw g1).map (fun w => w ||| g2)).eraseDups := hz
+  rw [List.mem_eraseDups, List.mem_append, List.mem_map] at hz'
+  rcases hz' with h1 | ⟨v, hv, rfl⟩
+  · exact Or.inl (List.mem_filter.mpr ⟨mem_grow1 h1, hp⟩)
+  · exact Or.inr (List.mem_filter.mpr ⟨List.mem_map.mpr ⟨v, mem_grow1 hv, rfl⟩, hp⟩)
+
+def permitted (a b c d e : Nat) := fastThree7 a c e && fastThree7 a d e && fastThree7 b c e && fastThree7 b d e
 
 def pairWhere (xs : List Nat) (p : Nat → Nat → Bool) :=
-  xs.any fun a => xs.any fun b => decide (a ≤ b) && p a b
+  xs.any fun a => xs.any fun b => Nat.ble a b && p a b
 
 lemma pairWhereOf {xs : List Nat} {p : Nat → Nat → Bool} {a b : Nat}
     (sym : ∀ x y, p x y = p y x) (ha : a ∈ xs) (hb : b ∈ xs) (ok : p a b = true) :
     pairWhere xs p = true := by
-  simp only [pairWhere, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  simp only [pairWhere, List.any_eq_true, Bool.and_eq_true, Nat.ble_eq]
   rcases Nat.le_total a b with h | h
   · exact ⟨a,ha,b,hb,h,ok⟩
   · exact ⟨b,hb,a,ha,h,(sym b a).trans ok⟩
@@ -187,42 +439,46 @@ lemma permittedCD (a b c d : Nat) : permitted a b c d = permitted a b d c := by
   ac_rfl
 
 def thirdStage (x y : Nat) (last : List Nat) :=
-  pairWhere last (fun e f => coversOutput x y (e &&& f))
+  pairWhere last (fun e f => fastCovers x y (Nat.land e f))
 
 def secondTrial (one : List Nat) (a b c d : Nat) :=
-  thirdStage (a &&& b) (c &&& d) ((grow one (c &&& d)).filter (permitted a b c d))
+  thirdStage (Nat.land a b) (Nat.land c d) (grow2Filter one (Nat.land c d) (permitted a b c d))
 
 lemma secondAB (one : List Nat) (a b c d : Nat) : secondTrial one a b c d = secondTrial one b a c d := by
   unfold secondTrial
-  rw [Nat.and_comm a b, permittedAB a b c d]
+  have hc : Nat.land a b = Nat.land b a := Nat.and_comm a b
+  rw [hc, permittedAB a b c d]
 
 lemma secondCD (one : List Nat) (a b c d : Nat) : secondTrial one a b c d = secondTrial one a b d c := by
   unfold secondTrial
-  rw [Nat.and_comm c d, permittedCD a b c d]
+  have hc : Nat.land c d = Nat.land d c := Nat.and_comm c d
+  rw [hc, permittedCD a b c d]
 
 def firstTrial (raw : List Nat) (a b : Nat) :=
-  let one := grow raw (a &&& b)
-  pairWhere (one.filter (fun u => twoOK a u && twoOK b u)) (secondTrial one a b)
+  let one := grow1 raw (Nat.land a b)
+  pairWhere (one.filter (fun u => fastTwo7 a u && fastTwo7 b u)) (secondTrial one a b)
 
 lemma firstAB (raw : List Nat) (a b : Nat) : firstTrial raw a b = firstTrial raw b a := by
-  have filterEq : (fun u => twoOK a u && twoOK b u) = (fun u => twoOK b u && twoOK a u) :=
+  have filterEq : (fun u => fastTwo7 a u && fastTwo7 b u) = (fun u => fastTwo7 b u && fastTwo7 a u) :=
     funext fun u => Bool.and_comm _ _
-  have trialEq : secondTrial (grow raw (b &&& a)) a b = secondTrial (grow raw (b &&& a)) b a := by
+  have hc : Nat.land a b = Nat.land b a := Nat.and_comm a b
+  have trialEq : secondTrial (grow1 raw (Nat.land b a)) a b = secondTrial (grow1 raw (Nat.land b a)) b a := by
     funext c d
     exact secondAB _ a b c d
-  change pairWhere ((grow raw (a &&& b)).filter (fun u => twoOK a u && twoOK b u))
-      (secondTrial (grow raw (a &&& b)) a b) =
-    pairWhere ((grow raw (b &&& a)).filter (fun u => twoOK b u && twoOK a u))
-      (secondTrial (grow raw (b &&& a)) b a)
-  rw [Nat.and_comm a b, filterEq, trialEq]
+  change pairWhere ((grow1 raw (Nat.land a b)).filter (fun u => fastTwo7 a u && fastTwo7 b u))
+      (secondTrial (grow1 raw (Nat.land a b)) a b) =
+    pairWhere ((grow1 raw (Nat.land b a)).filter (fun u => fastTwo7 b u && fastTwo7 a u))
+      (secondTrial (grow1 raw (Nat.land b a)) b a)
+  rw [hc, filterEq, trialEq]
 
-def maskSearch (raw : List Nat) := pairWhere (raw.filter firstOK) (firstTrial raw)
+def maskSearch (raw : List Nat) := pairWhere (raw.filter fastFirst7) (firstTrial raw)
 
 
 lemma permittedOf {a b c d e : Nat} (ac : distinguishThree a c e) (ad : distinguishThree a d e)
     (bc : distinguishThree b c e) (bd : distinguishThree b d e) : permitted a b c d e = true := by
   simp only [permitted,Bool.and_eq_true]
-  exact ⟨⟨⟨(criteria ac).2.2,(criteria ad).2.2⟩,(criteria bc).2.2⟩,(criteria bd).2.2⟩
+  exact ⟨⟨⟨fastThree7Of (criteria ac).2.2, fastThree7Of (criteria ad).2.2⟩,
+    fastThree7Of (criteria bc).2.2⟩, fastThree7Of (criteria bd).2.2⟩
 
 lemma searchWitness {raw : List Nat} {a b c d e f : Nat} (ha : a ∈ raw) (hb : b ∈ raw)
     (hc : c ∈ grow raw (a &&& b)) (hd : d ∈ grow raw (a &&& b))
@@ -239,15 +495,15 @@ lemma searchWitness {raw : List Nat} {a b c d e f : Nat} (ha : a ∈ raw) (hb : 
   obtain ⟨bOne,bcTwo,_⟩ := criteria bc
   obtain ⟨_,bdTwo,_⟩ := criteria bd
   unfold maskSearch
-  apply pairWhereOf (firstAB raw) (List.mem_filter.mpr ⟨ha,aOne⟩) (List.mem_filter.mpr ⟨hb,bOne⟩)
+  apply pairWhereOf (firstAB raw) (List.mem_filter.mpr ⟨ha, fastFirst7Of aOne⟩) (List.mem_filter.mpr ⟨hb, fastFirst7Of bOne⟩)
   unfold firstTrial
   apply pairWhereOf (secondCD _ a b)
-    (List.mem_filter.mpr ⟨hc,Bool.and_eq_true_iff.mpr ⟨acTwo,bcTwo⟩⟩)
-    (List.mem_filter.mpr ⟨hd,Bool.and_eq_true_iff.mpr ⟨adTwo,bdTwo⟩⟩)
+    (List.mem_filter.mpr ⟨mem_grow1 hc, Bool.and_eq_true_iff.mpr ⟨fastTwo7Of acTwo, fastTwo7Of bcTwo⟩⟩)
+    (List.mem_filter.mpr ⟨mem_grow1 hd, Bool.and_eq_true_iff.mpr ⟨fastTwo7Of adTwo, fastTwo7Of bdTwo⟩⟩)
   unfold secondTrial thirdStage
-  apply pairWhereOf (fun x y => congrArg (coversOutput (a &&& b) (c &&& d)) (Nat.and_comm x y))
-    (List.mem_filter.mpr ⟨he,left⟩) (List.mem_filter.mpr ⟨hf,right⟩)
-  exact zero
+  apply pairWhereOf (fun x y => congrArg (fastCovers (Nat.land a b) (Nat.land c d)) (Nat.and_comm x y))
+    (mem_grow2Filter he left) (mem_grow2Filter hf right)
+  exact fastCoversOf zero
 
 structure ClosedMasks (pool : List Nat) : Prop where
   zero : 0 ∈ pool
@@ -509,9 +765,36 @@ lemma signals : ∀ v : Fin 8, ∃ w ∈ raw, ∀ j, bitAt w j = true ↔ v ∈ 
 
 lemma coversVertices : ∀ v : Fin 8, ∃ j, v ∈ sets j := by decide +kernel
 
-set_option maxRecDepth 10000 in
+lemma any_next (L : List Nat) (f : Nat → Bool) (s c : Nat)
+    (h1 : ((L.drop s).take c).any f = false) (h2 : (L.drop (s + c)).any f = false) :
+    (L.drop s).any f = false := by
+  have h2' : ((L.drop s).drop c).any f = false := by rwa [List.drop_drop]
+  rw [← List.take_append_drop c (L.drop s), List.any_append, h1, h2']; rfl
+
+def elig : List Nat := raw.filter fastFirst7
+def rowP (a : Nat) : Bool := elig.any fun b => Nat.ble a b && firstTrial raw a b
+
+set_option maxRecDepth 100000 in
 set_option maxHeartbeats 0 in
-lemma excluded : maskSearch raw = false := by decide +kernel
+lemma excluded_p2 : (elig.drop 13).any rowP = false := by
+  iterate 6
+    refine any_next elig rowP _ 1 (by decide +kernel) ?_
+  decide +kernel
+
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+lemma excluded_p1 : (elig.drop 6).any rowP = false := by
+  iterate 7
+    refine any_next elig rowP _ 1 (by decide +kernel) ?_
+  exact excluded_p2
+
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 0 in
+lemma excluded : maskSearch raw = false := by
+  change (elig.drop 0).any rowP = false
+  iterate 6
+    refine any_next elig rowP _ 1 (by decide +kernel) ?_
+  exact excluded_p1
 
 end PEqualNP.Outside.L_meta_138981_aux
 
